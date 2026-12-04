@@ -20,7 +20,9 @@ def normalize_arr(
             image=data[c],
             target_dtype=data.dtype,
             use_mask_for_norm=use_mask_for_norm[c],
-            non_zero_mask=non_zero_mask[c],
+            # FISBe fork: crop_to_nonzero returns ONE nonzero mask (1, ...) shared by all channels, so a
+            # multi-channel image indexed past it (IndexError for c >= 1). Use the shared mask for every channel.
+            non_zero_mask=non_zero_mask[c if c < len(non_zero_mask) else 0],
         )
     return data
 

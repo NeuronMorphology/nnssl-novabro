@@ -24,7 +24,7 @@ import numpy as np
 from batchgenerators.utilities.file_and_folder_operations import *
 
 
-from nnssl.data.raw_dataset import Collection, IndependentImage
+from nnssl.data.raw_dataset import Collection, IndependentImage, resolve_relative_paths
 from nnssl.experiment_planning.experiment_planners.plan import ConfigurationPlan, Plan, PREPROCESS_SPACING_STYLES
 from nnssl.paths import nnssl_preprocessed, nnssl_raw
 from nnssl.preprocessing.cropping.cropping import crop_to_nonzero
@@ -108,6 +108,25 @@ def preprocess_case(
     return data, masks
 
 
+STORAGE_DTYPES = ("float32", "float16")
+
+
+def cast_for_storage(data: np.ndarray, storage_dtype: str = "float32") -> np.ndarray:
+    """FISBe fork: cast preprocessed (normalized) data to the configuration's storage dtype before it is written.
+
+    "float32" returns `data` untouched (stock nnssl). "float16" keeps a relative precision of 2^-11, which is ample
+    for z-scored intensities, and raises if a value does not fit float16 (|x| > 65504) instead of storing inf.
+    """
+    if storage_dtype not in STORAGE_DTYPES:
+        raise ValueError(f"storage_dtype must be one of {STORAGE_DTYPES}, got {storage_dtype!r}")
+    if storage_dtype == "float32" or data.dtype == np.float16:
+        return data
+    amax = float(np.max(np.abs(data))) if data.size else 0.0
+    if not amax <= float(np.finfo(np.float16).max):
+        raise RuntimeError(f"max |value| {amax:.6g} does not fit float16 storage")
+    return data.astype(np.float16)
+
+
 def preprocess_and_save(
     image: IndependentImage,
     output_directory: str,
@@ -127,7 +146,12 @@ def preprocess_and_save(
     try:
         rw = plan.image_reader_writer_class()()
         image_path = image.image_path
-        data, data_properties = rw.read_images([image_path])
+        # FISBe fork: a multi-channel image lists one file per channel in image_info["channel_paths"] (nnU-Net
+        # style; may use the $nnssl_raw prefix). read_images stacks them to (C, Z, Y, X) and checks that shape and
+        # spacing agree. Without the key, the image is its single image_path as before.
+        channel_paths = (image.image_info or {}).get("channel_paths")
+        read_paths = [resolve_relative_paths(p) for p in channel_paths] if channel_paths else [image_path]
+        data, data_properties = rw.read_images(read_paths)
         # Verify data is not None -- If it is, we discard the image.
         if np.any(np.isnan(data)):
             raise RuntimeError("Found NaNs in the image")
@@ -139,6 +163,8 @@ def preprocess_and_save(
         else:
             masks = None
         data, masks = pp_case_func(data, masks, data_properties, plan, config_plan, verbose)
+        # FISBe fork: optional float16 storage (ConfigurationPlan.storage_dtype); blosc2 chunks follow the itemsize.
+        data = cast_for_storage(data, getattr(config_plan, "storage_dtype", "float32"))
         # print('dtypes', data.dtype, seg.dtype)
         block_size_data, chunk_size_data = nnSSLDatasetBlosc2.comp_blosc2_params(
             data.shape, tuple([160, 160, 160]), data.itemsize

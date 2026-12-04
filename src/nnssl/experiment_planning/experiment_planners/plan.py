@@ -1,4 +1,4 @@
-from dataclasses import dataclass, asdict, is_dataclass
+from dataclasses import dataclass, asdict, field, is_dataclass
 import os
 from typing import Any, Literal, Type
 
@@ -32,6 +32,10 @@ class ConfigurationPlan:
     resampling_fn_mask_kwargs: dict[str, Any]
     spacing: np.ndarray | list[float] | None = None
     patch_size: np.ndarray | list[float] | None = None
+    # FISBe fork: dtype of the preprocessed .b2nd arrays, "float32" (nnssl default) or "float16" (z-scored data,
+    # relative error <= 2^-11, about half the disk). Data loaders return float32 batches either way. Plans without
+    # the key load as float32. Keyword-only, so the positional __init__ signature is unchanged.
+    storage_dtype: str = field(default="float32", kw_only=True)
 
     def __getitem__(self, key):
         return getattr(self, key)

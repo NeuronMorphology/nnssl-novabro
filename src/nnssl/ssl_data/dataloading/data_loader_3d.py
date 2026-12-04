@@ -10,6 +10,7 @@ class nnsslDataLoader3D(nnsslDataLoaderBase):
     def generate_train_batch(self):
         selected_keys = self.get_indices()
         # preallocate memory for data and seg
+        # float32 even when the .b2nd is stored as float16 (FISBe fork): assignment below upcasts the crop
         data_all = np.zeros(self.data_shape, dtype=np.float32)
         anon_all = np.zeros(self.data_shape, dtype=np.uint8)
         # anat_all = np.zeros(self.data_shape, dtype=np.uint8)
@@ -127,7 +128,8 @@ class nnsslAnatDataLoader3D(nnsslDataLoaderBase):
             data_all.append(np.pad(data, ((0, 0), *padding), "constant", constant_values=0))
             anon_all.append(np.pad(anon, ((0, 0), *padding), "constant", constant_values=0))
 
-        data_all = np.stack(data_all, axis=0)
+        # FISBe fork: .b2nd data may be stored as float16 (ConfigurationPlan.storage_dtype); batches are float32.
+        data_all = np.stack(data_all, axis=0).astype(np.float32, copy=False)
         anon_all = np.stack(anon_all, axis=0)
 
         return {
@@ -224,7 +226,8 @@ class nnsslCenterCropDataLoader3D(nnsslDataLoaderBase):
             anon_all.append(np.pad(anon, ((0, 0), *padding), "constant", constant_values=0))
             # anat_all.append(np.pad(anat, ((0, 0), *padding), "constant", constant_values=0))
 
-        data_all = np.stack(data_all, axis=0)
+        # FISBe fork: .b2nd data may be stored as float16 (ConfigurationPlan.storage_dtype); batches are float32.
+        data_all = np.stack(data_all, axis=0).astype(np.float32, copy=False)
         anon_all = np.stack(anon_all, axis=0)
         # anat_all = np.stack(anat_all, axis=0)
 
@@ -335,7 +338,8 @@ class nnsslIndexableCenterCropDataLoader3D(nnsslDataLoaderBase):
             anon_all.append(np.pad(anon, ((0, 0), *padding), "constant", constant_values=0))
             # anat_all.append(np.pad(anat, ((0, 0), *padding), "constant", constant_values=0))
 
-        data_all = np.stack(data_all, axis=0)
+        # FISBe fork: .b2nd data may be stored as float16 (ConfigurationPlan.storage_dtype); batches are float32.
+        data_all = np.stack(data_all, axis=0).astype(np.float32, copy=False)
         anon_all = np.stack(anon_all, axis=0)
         # anat_all = np.stack(anat_all, axis=0)
 

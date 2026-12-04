@@ -7,9 +7,11 @@ FISBeMAETrainer = stock BaseMAETrainer (nnssl ResEnc-L U-Net = the same architec
 nnUNetResEncUNetLPlans; 160^3 patches; 75 % of 16^3 blocks zeroed; MSE on masked voxels; SGD lr 1e-2 + poly;
 batch 2; 250 train / 50 val iterations per epoch) with checkpoint_latest every 10 epochs (stock: 20).
 Subclasses only set the epoch count so that one run fits a single <= 5 h L40S job.
+FISBeMAE3chTrainer* (2026-12-03 pilot): 3-channel input/output on Dataset604 (one image per case, channels stacked).
 """
 import torch
 
+from nnssl.training.loss.mse_loss import MAEMSELoss
 from nnssl.training.nnsslTrainer.masked_image_modeling.BaseMAETrainer import BaseMAETrainer
 
 
@@ -109,3 +111,46 @@ class FISBeMAE20xCurTrainer_160ep(FISBeMAE20xCurTrainer):
     def __init__(self, plan, configuration_name, fold, pretrain_json, device: torch.device = torch.device("cuda")):
         super().__init__(plan, configuration_name, fold, pretrain_json, device)
         self.num_epochs = 160
+
+
+class MAEMSELossAllChannels(MAEMSELoss):
+    """MAEMSELoss for C > 1 input channels. The MAE block mask is (B, 1, Z, Y, X) and is shared by all channels (the
+    same blocks are hidden in every colour, so no channel can fill in another). Stock MAEMSELoss sums the error over
+    the C channels but divides by the masked-voxel count of the 1-channel mask, i.e. a C x larger loss (~C x the lr
+    under SGD). Expanding the mask to C makes it the mean over masked voxels x channels; identical for C = 1."""
+
+    def forward(self, model_output: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        return super().forward(model_output, target, mask.expand_as(target))
+
+
+class FISBeMAE3chTrainer(FISBeMAETrainer):
+    """3-channel pilot (2026-12-03): Dataset604_FISBeCompletelyMAE3ch = the same 23 FISBe completely train+val cases
+    and split as Dataset601, but ONE image per case with the 3 MCFO channels stacked (3, Z, Y, X), so the MAE sees
+    colour. Network input and reconstruction target are 3 channels (stem 3 -> 32, head 32 -> 3); everything else as
+    FISBeMAETrainer (ResEnc-L, 160^3, 75 % of 16^3 blocks masked in all channels, SGD lr 1e-2, batch 2). The nnU-Net
+    finetune loads the 3-channel stem directly (it repeats the stem only when the checkpoint has fewer channels)."""
+
+    def __init__(self, plan, configuration_name, fold, pretrain_json, device: torch.device = torch.device("cuda")):
+        super().__init__(plan, configuration_name, fold, pretrain_json, device)
+        self.num_input_channels = 3
+        self.num_output_channels = 3
+
+    def build_loss(self):
+        return MAEMSELossAllChannels()
+
+
+class FISBeMAE3chTrainer_smoke(FISBeMAE3chTrainer):
+    """3 epochs: s/epoch with 3x the bytes per crop (data loading may become the limit) + a checkpoint."""
+
+    def __init__(self, plan, configuration_name, fold, pretrain_json, device: torch.device = torch.device("cuda")):
+        super().__init__(plan, configuration_name, fold, pretrain_json, device)
+        self.num_epochs = 3
+        self.save_every = 1
+
+
+class FISBeMAE3chTrainer_180ep(FISBeMAE3chTrainer):
+    """Same schedule as MAE run 1 (FISBeMAETrainer_180ep: 180 x 250 iterations x batch 2, 1 L40S, <= 5 h)."""
+
+    def __init__(self, plan, configuration_name, fold, pretrain_json, device: torch.device = torch.device("cuda")):
+        super().__init__(plan, configuration_name, fold, pretrain_json, device)
+        self.num_epochs = 180
